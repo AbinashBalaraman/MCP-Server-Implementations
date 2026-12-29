@@ -1,94 +1,81 @@
-# MCP-Server-Implementations
+# MCP Server Implementations
 
-Custom Model Context Protocol (MCP) server implementations that expose MongoDB database operations and Tavily web search as tools consumable by any MCP-compatible LLM client, including Claude Desktop.
+Two local Python **stdio MCP servers** for MCP-capable hosts such as Claude Desktop. Run one process per client; the selected database and collection belong to that process.
 
-## Overview
+| Entry point | Tools and purpose |
+| --- | --- |
+| `MongodbMCP/main.py` | Select/list Mongo databases and collections, find/count/distinct, optionally insert/update/delete, and optionally search via Tavily. Includes an arithmetic tool for a no-service smoke test. |
+| `claudemcp/main.py` | Minimal starter: one integer addition tool, `add`. No database or search credentials needed. |
 
-The Model Context Protocol establishes a standard for connecting AI systems to local data sources and external services without requiring custom REST integrations per application. This repository contains two MCP server implementations built with `FastMCP` (stdio transport), demonstrating how to expose database operations and web search capabilities as native LLM tools. Both servers are designed to be consumed by the `ADK_Multi_Agent` system in the companion `AI-Agentic-Workflows` repository and by Claude Desktop.
+`claudemcp/mcp-server-basic/main.py` is an ordinary hello-world script, not a third MCP server. The two servers speak MCP over stdin/stdout and wait for the host's initialization request; they are not websites or interactive shells.
 
-## Modules
+## Install and launch
 
-### `MongodbMCP/`
+Install Python 3.11+ and [uv](https://docs.astral.sh/uv/). From the repository root:
 
-A fully-featured FastMCP server for MongoDB. Exposes the following MCP tools:
+~~~sh
+uv sync --directory MongodbMCP --locked
+uv sync --directory claudemcp --locked
+~~~
 
-*   `list_databases`: List all databases on the connected MongoDB server.
-*   `list_collections`: List all collections within a specified database.
-*   `set_database`: Dynamically switch the active database at runtime.
-*   `set_collection`: Set the active collection within the current database.
-*   `collection_operations`: A unified CRUD tool supporting `find`, `insert`, `update`, `delete`, `count`, and `distinct` operations with query and document arguments.
-*   `tavily`: A web search tool backed by the Tavily REST API, allowing the connected LLM to perform internet searches from within the same MCP session.
+Each project has its own environment and committed lockfile. To start one manually, use either command below (stop with Ctrl+C):
 
-The server connects to a local MongoDB instance (`mongodb://localhost:27017/`) with the `car` database and `car_data` collection as defaults, switchable at runtime via `set_database` and `set_collection`.
+~~~sh
+uv run --directory MongodbMCP --locked python main.py
+uv run --directory claudemcp --locked python main.py
+~~~
 
-### `claudemcp/`
+For Claude Desktop or another MCP host, use **absolute paths** to the installed interpreters and scripts. Example for macOS/Linux:
 
-A lightweight FastMCP server serving as the foundational starter template and integration reference for Claude Desktop MCP configuration. Contains the minimal `add` tool and commented-out MongoDB integration scaffolding showing the initial prototype before the full `MongodbMCP` server was built. The `mcp-server-basic/` subdirectory contains the minimal single-file prototype.
-
-## Technology Stack
-
-*   **Language:** Python 3.10+
-*   **Protocol:** Model Context Protocol — FastMCP (`mcp.server.fastmcp`)
-*   **Transport:** stdio (standard for Claude Desktop and ADK integrations)
-*   **Database:** MongoDB (`pymongo`)
-*   **Web Search:** Tavily REST API
-*   **Package Manager:** `uv` (pyproject.toml-based)
-
-## Prerequisites
-
-1.  Python 3.10 or higher.
-2.  A running local MongoDB instance (`mongod` on default port 27017).
-3.  Claude Desktop installed with MCP host configuration enabled (if integrating via Claude).
-4.  `uv` package manager for dependency resolution.
-
-## Setup and Installation
-
-1.  Clone the repository:
-    ```bash
-    git clone https://github.com/AbinashBalaraman/MCP-Server-Implementations.git
-    cd MCP-Server-Implementations
-    ```
-
-2.  Install dependencies using `uv`:
-    ```bash
-    cd MongodbMCP
-    uv sync
-    ```
-
-3.  Configure environment variables:
-    ```env
-    MONGODB_URI="mongodb://localhost:27017/"
-    TAVILY_API_KEY="your_tavily_key_here"
-    ```
-
-4.  Claude Desktop Configuration:
-    Update your `claude_desktop_config.json` to register the MCP server:
-    ```json
-    {
-      "mcpServers": {
-        "MongodbMCP": {
-          "command": "python",
-          "args": ["path/to/MongodbMCP/main.py"]
-        }
-      }
+~~~json
+{
+  "mcpServers": {
+    "mongo-tools": {
+      "command": "/absolute/path/to/MCP-Server-Implementations/MongodbMCP/.venv/bin/python",
+      "args": ["/absolute/path/to/MCP-Server-Implementations/MongodbMCP/main.py"]
+    },
+    "addition-demo": {
+      "command": "/absolute/path/to/MCP-Server-Implementations/claudemcp/.venv/bin/python",
+      "args": ["/absolute/path/to/MCP-Server-Implementations/claudemcp/main.py"]
     }
-    ```
+  }
+}
+~~~
 
-## Usage
+On Windows use each project's `.venv/Scripts/python.exe`; forward slashes work in JSON paths. Restart the host after configuration. List tools, then call `add_two_numbers` (or `add` on the starter) with `{"a":2,"b":3}`. The answer is `5`, even without MongoDB or Tavily.
 
-To start the MongoDB MCP server manually:
+## Configure only the features you need
 
-```bash
-cd MongodbMCP
-python main.py
-```
+Set variables in the host's server environment or in an ignored `.env` at the **repository root**. Environment variables take precedence.
 
-The server initializes its stdio transport layer and waits for MCP initialization payloads from the connected client. It is typically spawned automatically by Claude Desktop or the ADK runtime, not run interactively.
+* `MONGODB_URI`: defaults to `mongodb://localhost:27017/`. MongoDB is contacted **only when a DB operation is requested**. Connection credentials and their actual MongoDB permissions still apply.
+* `MONGODB_ALLOW_WRITES=1`: separately opts this server into modifications. Otherwise writes are rejected before a DB call. Use a dedicated read-only DB user by default. In write mode `update` and `delete` affect **every document matching the filter**. Use a narrow filter, preview with `find`, and grant write privileges only to intended collections. An empty filter is rejected for update/delete.
+* `TAVILY_API_KEY`: optional. Only invoking `tavily` calls the provider; an unconfigured key returns an MCP tool error without sending a request. A real search sends the provided query to Tavily and may consume provider credits. Do not commit keys.
 
-## Security Considerations
+## Work with MongoDB
 
-These servers execute real database operations based on LLM-generated queries. In production environments, apply strict MongoDB read-only RBAC on connection credentials and validate all `collection_operations` inputs to prevent unintended destructive operations.
+A new session starts at database `car`, collection `car_data`. Call `list_databases` or `list_collections({"db_name":"car"})` to inspect what the account can see. After `set_database({"db_name":"example"})` you must select a collection with `set_collection({"coll_name":"records"})` before using `collection_operations`.
 
-## License
+Pass only arguments relevant to the requested action:
 
-Standard MIT License applies.
+| Action | Example arguments for `collection_operations` |
+| --- | --- |
+| find | `{"action":"find","query":{"kind":"example"},"limit":5}` |
+| count | `{"action":"count"}` |
+| distinct | `{"action":"distinct","query":{"field":"kind","filter":{"active":true}}}` |
+| insert | `{"action":"insert","document":{"kind":"example","active":true}}` |
+| update | `{"action":"update","query":{"kind":"example"},"update":{"$set":{"active":false}}}` |
+| delete | `{"action":"delete","query":{"kind":"example","active":false}}` |
+
+Find returns at most 20 records by default; choose a limit from 1 through 100. BSON values in result documents, such as an ObjectId represented by `{"$oid":"..."}`, can be passed back unchanged inside a filter. To search instead of querying the DB, call `tavily` with `{"params":{"query":"your search text"}}`. The server also advertises the `mongodbprompt` and `prompt_for_tavily` usage prompts.
+
+## Run the offline protocol checks
+
+After syncing both projects as above, from the repository root:
+
+~~~sh
+uv sync --directory MongodbMCP --locked --group test
+MongodbMCP/.venv/bin/python -m unittest discover -s tests -v
+~~~
+
+The tests use the official MCP client to spawn each real server, initialize a stdio session, discover tools and prompts, and call tools. A second MCP process uses a fresh in-memory Mongo double and fake search response for CRUD, BSON round trips, collection switching and opt-in behavior. The checks need no MongoDB installation and do not use production records or call Tavily. Real authentication, TLS, database permissions, provider availability and desktop-host installation are separate operator checks.
