@@ -1,11 +1,10 @@
 [project]
 name = "claudemcp"
 version = "0.1.0"
-description = "Add your description here"
-readme = "README.md"
+description = "Minimal FastMCP stdio addition server"
 requires-python = ">=3.11"
 dependencies = [
-    "mcp[cli]>=1.10.1",
+    "mcp>=1.10.1,<2",
 ]
 
 [tool.uv.workspace]

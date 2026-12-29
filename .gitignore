@@ -14,7 +14,7 @@ env/
 .venv/
 
 # Dependencies
-uv.lock
+# Commit uv.lock so the two example applications install reproducibly.
 node_modules/
 
 # IDE files
